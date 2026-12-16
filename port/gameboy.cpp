@@ -4,6 +4,7 @@
 #include "gbc_shared_memory.hpp"
 #include "shared_memory.h"
 
+#include <cstring>
 #include <memory>
 
 #include "box-emu.hpp"
