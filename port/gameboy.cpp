@@ -31,7 +31,8 @@ extern "C" {
 using namespace std::chrono_literals;
 
 // need to have these here for gnuboy to work
-uint32_t frame = 0;
+int draw_frame = 1; // (lcd.c)
+static bool late = false; // the last frame took longer than it is shown
 uint16_t* displayBuffer[2];
 
 static uint16_t* framebuffer;
@@ -45,6 +46,10 @@ extern "C" void die(char *fmt, ...) {
 }
 
 void run_to_vblank() {
+  // drawn if the display has room for it (only this pushes frames, so it still
+  // has when the frame is done), but no two in a row while the game is late
+  draw_frame = BoxEmu::get().frame_slot_free() && !(late && draw_frame);
+
   /* FRAME BEGIN */
   /* FIXME: judging by the time specified this was intended
   to emulate through vblank phase which is handled at the
@@ -60,7 +65,7 @@ void run_to_vblank() {
   }
 
   /* VBLANK BEGIN */
-  if ((frame % 2) == 0) {
+  if (draw_frame) {
     BoxEmu::get().push_frame(framebuffer);
 
     // swap buffers
@@ -94,7 +99,6 @@ void run_to_vblank() {
     /* Step through vblank phase */
     emu_step();
   }
-  ++frame;
 }
 
 void reset_gameboy() {
@@ -158,7 +162,8 @@ void init_gameboy(const std::string& rom_filename, uint8_t *romdata, size_t rom_
 
   loader_init(romdata, rom_data_size);
   emu_reset();
-  frame = 0;
+  draw_frame = 1;
+  late = false;
   reset_frame_time();
 }
 
@@ -188,6 +193,7 @@ void run_gameboy_rom() {
   auto elapsed = end - start;
   update_frame_time(elapsed);
   static constexpr uint64_t max_frame_time = 1000000 / 60;
+  late = elapsed > max_frame_time;
   if (!unlock && elapsed < max_frame_time) {
     auto sleep_time = (max_frame_time - elapsed);
     std::this_thread::sleep_for(sleep_time * 1us);
