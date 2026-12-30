@@ -31,7 +31,10 @@ extern "C" {
 using namespace std::chrono_literals;
 
 // need to have these here for gnuboy to work
-uint32_t frame = 0;
+int draw_frame = 1; // (lcd.c)
+static bool late = false; // the last frame took longer than it is shown
+static int64_t drawn_at = 0; // when one was last drawn
+static bool unlock = false;  // no frame limit
 uint16_t* displayBuffer[2];
 
 static uint16_t* framebuffer;
@@ -45,6 +48,15 @@ extern "C" void die(char *fmt, ...) {
 }
 
 void run_to_vblank() {
+  // drawn if the display has room for it (only this pushes frames, so it still
+  // has when the frame is done), but no two in a row while the game is late, and
+  // with the frame limit off no more than 60 a second
+  const int64_t now = esp_timer_get_time();
+  draw_frame = BoxEmu::get().frame_slot_free() && !(late && draw_frame) && !(unlock && now - drawn_at < 1000000 / 60);
+  if (draw_frame) {
+    drawn_at = now;
+  }
+
   /* FRAME BEGIN */
   /* FIXME: judging by the time specified this was intended
   to emulate through vblank phase which is handled at the
@@ -60,7 +72,7 @@ void run_to_vblank() {
   }
 
   /* VBLANK BEGIN */
-  if ((frame % 2) == 0) {
+  if (draw_frame) {
     BoxEmu::get().push_frame(framebuffer);
 
     // swap buffers
@@ -94,14 +106,11 @@ void run_to_vblank() {
     /* Step through vblank phase */
     emu_step();
   }
-  ++frame;
 }
 
 void reset_gameboy() {
   emu_reset();
 }
-
-static bool unlock = false;
 
 void init_gameboy(const std::string& rom_filename, uint8_t *romdata, size_t rom_data_size) {
   // Initialize shared memory
@@ -158,7 +167,8 @@ void init_gameboy(const std::string& rom_filename, uint8_t *romdata, size_t rom_
 
   loader_init(romdata, rom_data_size);
   emu_reset();
-  frame = 0;
+  draw_frame = 1;
+  late = false;
   reset_frame_time();
 }
 
@@ -188,6 +198,7 @@ void run_gameboy_rom() {
   auto elapsed = end - start;
   update_frame_time(elapsed);
   static constexpr uint64_t max_frame_time = 1000000 / 60;
+  late = elapsed > max_frame_time;
   if (!unlock && elapsed < max_frame_time) {
     auto sleep_time = (max_frame_time - elapsed);
     std::this_thread::sleep_for(sleep_time * 1us);
@@ -216,7 +227,8 @@ void save_gameboy(std::string_view save_path) {
 }
 
 std::span<uint8_t> get_gameboy_video_buffer() {
-  return std::span<uint8_t>(reinterpret_cast<uint8_t*>(framebuffer), GAMEBOY_SCREEN_WIDTH * GAMEBOY_SCREEN_HEIGHT * 2);
+  // (the last one that was pushed; `framebuffer` is what comes next)
+  return std::span<uint8_t>(reinterpret_cast<uint8_t*>(displayBuffer[currentBuffer ? 0 : 1]), GAMEBOY_SCREEN_WIDTH * GAMEBOY_SCREEN_HEIGHT * 2);
 }
 
 void deinit_gameboy() {

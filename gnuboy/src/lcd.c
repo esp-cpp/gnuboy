@@ -643,16 +643,13 @@ inline void lcd_begin()
 }
 
 
-extern int frame;
+extern int draw_frame; /* the port's: whether this frame is drawn */
 extern uint16_t* displayBuffer[2];
 int lastLcdDisabled = 0;
 
 void lcd_refreshline()
 {
 	byte *dest;
-
-	if ((frame % 7) == 0) ++frame;
-
 
 	L = R_LY;
 	X = R_SCX;
@@ -668,7 +665,7 @@ void lcd_refreshline()
 	WT = (L - WY) >> 3;
 	WV = (L - WY) & 7;
 
-	if ((frame % 2) == 0)
+	if (draw_frame)
 	{
 		if (!(R_LCDC & 0x80))
 		{
