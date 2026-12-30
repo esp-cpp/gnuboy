@@ -33,6 +33,8 @@ using namespace std::chrono_literals;
 // need to have these here for gnuboy to work
 int draw_frame = 1; // (lcd.c)
 static bool late = false; // the last frame took longer than it is shown
+static int64_t drawn_at = 0; // when one was last drawn
+static bool unlock = false;  // no frame limit
 uint16_t* displayBuffer[2];
 
 static uint16_t* framebuffer;
@@ -47,8 +49,13 @@ extern "C" void die(char *fmt, ...) {
 
 void run_to_vblank() {
   // drawn if the display has room for it (only this pushes frames, so it still
-  // has when the frame is done), but no two in a row while the game is late
-  draw_frame = BoxEmu::get().frame_slot_free() && !(late && draw_frame);
+  // has when the frame is done), but no two in a row while the game is late, and
+  // with the frame limit off no more than 60 a second
+  const int64_t now = esp_timer_get_time();
+  draw_frame = BoxEmu::get().frame_slot_free() && !(late && draw_frame) && !(unlock && now - drawn_at < 1000000 / 60);
+  if (draw_frame) {
+    drawn_at = now;
+  }
 
   /* FRAME BEGIN */
   /* FIXME: judging by the time specified this was intended
@@ -104,8 +111,6 @@ void run_to_vblank() {
 void reset_gameboy() {
   emu_reset();
 }
-
-static bool unlock = false;
 
 void init_gameboy(const std::string& rom_filename, uint8_t *romdata, size_t rom_data_size) {
   // Initialize shared memory
@@ -222,7 +227,8 @@ void save_gameboy(std::string_view save_path) {
 }
 
 std::span<uint8_t> get_gameboy_video_buffer() {
-  return std::span<uint8_t>(reinterpret_cast<uint8_t*>(framebuffer), GAMEBOY_SCREEN_WIDTH * GAMEBOY_SCREEN_HEIGHT * 2);
+  // (the last one that was pushed; `framebuffer` is what comes next)
+  return std::span<uint8_t>(reinterpret_cast<uint8_t*>(displayBuffer[currentBuffer ? 0 : 1]), GAMEBOY_SCREEN_WIDTH * GAMEBOY_SCREEN_HEIGHT * 2);
 }
 
 void deinit_gameboy() {
